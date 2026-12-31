@@ -1,0 +1,40 @@
+name: check
+on:
+  push:
+    branches: ["ci-check"]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        code: [fixed, original]
+    name: ${{ matrix.code }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: coral-safe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update -q && sudo apt-get install -yq libopenblas-dev pkg-config
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Keep the new tests, remove the fixes
+        if: matrix.code == 'original'
+        run: git checkout 5aeb146703da8f9317b1ddca33f907df368f00e9 -- src
+      - name: Use the OpenBLAS of the system
+        run: cargo add --dev openblas-src@0.10 --features system
+      - run: rustc -vV && lscpu | head -20 && dpkg -s libopenblas-dev | grep Version
+      - name: Build
+        run: cargo test --features openblas --no-run && cargo test --release --features openblas --no-run
+      - name: Test
+        run: |
+          failed=0
+          for profile in "" --release; do
+            for t in types level1 fused level2 level3 fortran layouts; do
+              echo "== $t $profile"
+              timeout 40 cargo test $profile --features openblas --test $t || { echo "== $t $profile: exit code $?"; failed=1; }
+            done
+          done
+          exit $failed
